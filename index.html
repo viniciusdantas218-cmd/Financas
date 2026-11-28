@@ -423,6 +423,7 @@ function c6Vazio() {
   return {
     inicio: '2026-09',              // mês em que o controle começa (sobra e fixos só contam daqui pra frente)
     diaCorte: 5,                    // pró-labore/lucros recebidos até esse dia contam como do mês anterior
+    brutoSemNFDesde: '2026-11',     // a partir deste mês, trabalho sem NF entra no C6 pelo valor bruto (os custos dele são lançados no C6)
     sobraInicial: 0,                // quanto já estava sobrando no início
     limite: 0,                      // limite de gastos por mês
     categorias: [...CATS_PADRAO],
@@ -726,6 +727,11 @@ function fixoMes(f, ym) {
   return { valor: m?.valor ?? f.valor ?? 0, informado: !!m };
 }
 
+// Quanto um trabalho sem NF coloca no C6. A partir de "brutoSemNFDesde": o valor bruto (o que caiu na conta), porque os
+// custos dele (Uber, equipe...) já saem pela fatura ou pelo Pix; no projeto eles continuam só para mostrar o lucro do trabalho.
+// Antes disso: o líquido, como sempre foi (para não mudar os meses que você já fechou).
+const entradaSemNF = p => ymProjeto(p) >= (state.c6.brutoSemNFDesde || '9999-12') ? p.bruto : calc(p).liquido;
+
 // Pró-labore de um mês: o valor ajustado só para aquele mês, ou o das Configurações
 // O valor das Configurações vale a partir do mês em que foi definido (cfg.prolaboreHist: [{ desde, valor }])
 function prolaboreBase(ym) {
@@ -763,9 +769,9 @@ const mesDaCompra = x => x.mes || x.data.slice(0, 7);
 // Tudo do mês, ainda sem a sobra que vem dos meses anteriores
 function c6Base(ym) {
   const c = state.c6, A = state.conta, antes = ym < c.inicio;
-  // Entradas: Toca Lab (líquido dos projetos sem NF + pró-labore + divisão de lucros) e extras
+  // Entradas: Toca Lab (projetos sem NF + pró-labore + divisão de lucros) e extras
   const sem = state.exemplo ? [] : state.projetos.filter(p => p.tipo === 'sem' && ymProjeto(p) === ym);
-  const semLiq = sum(sem.map(p => calc(p).liquido));
+  const semLiq = sum(sem.map(entradaSemNF));
   const rec = A.lancamentos.filter(l => l.tipo === 'prolabore' || l.tipo === 'lucros')
     .flatMap(l => c6Competencia(l).filter(([m]) => m === ym).map(([, v]) => ({ tipo: l.tipo, valor: v, data: l.data })));
   const prolabore = sum(rec.filter(r => r.tipo === 'prolabore').map(r => r.valor));
@@ -1339,7 +1345,7 @@ function c6Caixa() {
     else if (['imposto_bolso', 'inss_bolso', 'contador_bolso', 'aporte'].includes(l.tipo)) add(l.data, `Toca Lab do seu bolso · ${TIPOS_LANC[l.tipo][0]}`, -l.valor, l.criado);
   });
   Object.values(A.pagamentos).filter(p => p.origem === 'pessoal').forEach(p => add(p.data, `Toca Lab do seu bolso · ${p.nome}`, -p.valor));
-  if (!state.exemplo) state.projetos.filter(p => p.tipo === 'sem' && p.recebido && p.dataRecebido).forEach(p => add(p.dataRecebido, `Projeto · ${p.nome}`, calc(p).liquido));
+  if (!state.exemplo) state.projetos.filter(p => p.tipo === 'sem' && p.recebido && p.dataRecebido).forEach(p => add(p.dataRecebido, `Projeto · ${p.nome}`, entradaSemNF(p)));
   c.gastos.forEach(g => add(g.data, g.desc || 'Pix/débito', -g.valor, g.criado));
   // fixos saem do saldo quando você toca em "Paguei" (na data do pagamento)
   Object.entries(c.fixosMes).forEach(([ym, fm]) => Object.entries(fm).forEach(([id, v]) => {
