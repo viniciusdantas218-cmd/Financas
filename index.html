@@ -1964,8 +1964,13 @@ function renderCredCompras() {
   const linha = c => linhaC6(`${esc(c.nome)}${c.toca ? ' <b style="color:var(--empresa);font-size:12px">· Toca Lab</b>' : ''}`, `${descCompra(c)} · ${c.pagaPor === 'poup' ? '<b>paga pela Poupança</b>' : 'paga pelo C6'}${c.obs ? ' · ' + esc(c.obs) : ''}`, money(c.tipo === 'parcelada' ? round2(c.valor / c.parcelas) : c.valor), `data-cred="compra" data-rid="${c.id}"`);
   const grupo = (titulo, sub, lista) => lista.length ? `
     <section class="box"><header><h2>${titulo}<small>${sub}</small></h2></header><div class="rows">${lista.map(linha).join('')}</div></section>` : '';
-  const ass = cr.compras.filter(c => c.tipo === 'assinatura'), par = cr.compras.filter(c => c.tipo === 'parcelada'), uni = cr.compras.filter(c => c.tipo === 'unica' && c.inicio.startsWith(String(view.ano)));
-  const ativas = ass.filter(c => !c.fim || c.fim >= cur);
+  // À vista só o que ainda cobra: assinaturas ativas, parcelas que não acabaram e compras únicas da fatura aberta e da anterior
+  const ultimoMes = c => c.tipo === 'assinatura' ? (c.fim || '9999-12') : c.tipo === 'parcelada' ? addMeses(c.inicio, c.parcelas - 1) : c.inicio;
+  const corte = c => c.tipo === 'unica' ? prevYm(cur) : cur;
+  const vivas = cr.compras.filter(c => ultimoMes(c) >= corte(c)), encerradas = cr.compras.filter(c => ultimoMes(c) < corte(c))
+    .sort((a, b) => ultimoMes(b).localeCompare(ultimoMes(a)));
+  const ass = vivas.filter(c => c.tipo === 'assinatura'), par = vivas.filter(c => c.tipo === 'parcelada'), uni = vivas.filter(c => c.tipo === 'unica');
+  const ativas = ass;
   return `
     <div class="cards">
       ${meses.map(ym => { const m = creditoMes(ym); return `<div class="card" data-cred="fatura" data-rid="${ym}" style="cursor:pointer"><div class="lbl">Fatura de ${MESES[+nextYm(ym).slice(5) - 1]}<br>gastos de ${MESES[+ym.slice(5) - 1]}${ym < cur ? ' · fechada' : ym === cur ? ' · aberta' : ''}</div><div class="val num">${money(m.total)}</div><div class="lbl" style="margin-top:4px">C6 ${num(m.paraC6)}<br>Poupança ${num(m.somaPoup)}</div></div>`; }).join('')}
@@ -1976,7 +1981,9 @@ function renderCredCompras() {
     </section>
     ${grupo('Assinaturas', 'cobradas todo mês', ass)}
     ${grupo('Compras parceladas', 'o valor da parcela vai para cada mês', par)}
-    ${grupo(`Compras únicas de ${view.ano}`, 'entram só na fatura do mês', uni)}
+    ${grupo('Compras únicas recentes', 'da fatura aberta e da anterior', uni)}
+    ${encerradas.length ? `<section class="box"><details><summary style="padding:14px;cursor:pointer;font-weight:600">Encerradas e antigas (${encerradas.length})<small style="display:block;font-weight:400;color:var(--muted);font-size:12px">assinaturas canceladas, parcelas que acabaram e compras únicas antigas · continuam nas faturas dos meses delas</small></summary>
+      <div class="rows">${encerradas.map(linha).join('')}</div></details></section>` : ''}
     <p class="hint">Toque numa fatura acima para ver o que cada conta paga. A grade com todos os meses está em <a href="#" data-cred="ir:cred-grade">Faturas por mês</a>. Só a parte <b>paga pelo C6</b> vai para a linha "Fatura Itaú Crédito" da aba Principal; a parte da Poupança você lança lá.</p>`;
 }
 
@@ -2074,9 +2081,13 @@ function abrirCelulaCred(id, ym) {
     ${cabecalho(esc(c.nome), `${nomeMes(ym)} de ${ym.slice(0, 4)}`)}
     ${campoValor('valor', 'Valor nesta fatura', ajustado ? c.ajustes[ym] : padrao)}
     <p class="note">O valor padrão é ${money(padrao)}. Coloque 0 se não foi cobrado neste mês. Só este mês muda.</p>
-    <div class="actions">${ajustado ? '<button type="button" class="btn-sec" data-padrao>Voltar ao padrão</button>' : ''}<button type="submit" class="btn-save">Salvar</button></div>`, {
+    <div class="actions">${ajustado ? '<button type="button" class="btn-sec" data-padrao>Voltar ao padrão</button>' : ''}<button type="submit" class="btn-save">Salvar</button></div>
+    <p class="note" style="text-align:center;margin-top:12px"><a href="#" data-editar>Editar ou excluir esta compra</a></p>`, {
     onSubmit() { c.ajustes = { ...c.ajustes, [ym]: parseBRL($('form').valor.value) }; return true; },
-    onClick(e) { if (e.target.closest('[data-padrao]')) { const a = { ...c.ajustes }; delete a[ym]; c.ajustes = a; return true; } },
+    onClick(e) {
+      if (e.target.closest('[data-padrao]')) { const a = { ...c.ajustes }; delete a[ym]; c.ajustes = a; return true; }
+      if (e.target.closest('[data-editar]')) { e.preventDefault(); abrirCompraCred(c); return false; }
+    },
   });
 }
 
