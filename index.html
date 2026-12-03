@@ -1327,6 +1327,9 @@ function c6Faturas() {
   return faturas;
 }
 
+// Resgates de aplicações que foram para uma conta ('c6' | 'poup' | 'dumbo')
+const resgatesPara = conta => (state.aplic?.itens || []).flatMap(a => (a.resgates || []).filter(r => r.destino === conta).map(r => ({ ...r, nome: a.nome })));
+
 // Fixos do mês atual que ainda não foram marcados como pagos
 function fixosAPagar() {
   const ym = hojeISO().slice(0, 7);
@@ -1352,6 +1355,7 @@ function c6Caixa() {
     if (v && v.pago) add(v.pago.data, `Fixo · ${(c.fixos.find(f => f.id === id) || {}).nome || 'fixo'} (${nomeMes(ym)})`, -v.pago.valor, v.pago.criado);
   }));
   Object.entries(c.pagas).forEach(([id, p]) => add(p.data, `Fatura ${id.startsWith('c6') ? 'C6' : 'Itaú'} paga`, -p.valor, p.criado));
+  resgatesPara('c6').forEach(r => add(r.data, `Resgate · ${r.nome}`, r.valor, r.criado));
   movs.sort((a, b) => b.data.localeCompare(a.data));
   const saldo = round2(k.saldo + sum(movs.map(m => m.valor)));
 
@@ -1637,6 +1641,7 @@ function poupCaixa() {
   p.gastos.forEach(g => add(g.data, g.desc || 'Gasto extra', -g.valor, g.criado));
   p.extras.forEach(e => add(e.data, e.desc || 'Entrada extra', e.valor, e.criado));
   Object.entries(p.rendimentos).forEach(([ym, r]) => add(r.data || ultimoDia(ym), 'Rendimento', r.valor, r.criado));
+  resgatesPara('poup').forEach(r => add(r.data, `Resgate · ${r.nome}`, r.valor, r.criado));
   mesesEntre(k.data.slice(0, 7), hoje.slice(0, 7)).forEach(ym => { // taxa e plano saem no último dia do mês
     const m = poupMes(ym); add(ultimoDia(ym), 'Taxa mensal', -m.taxa.valor); add(ultimoDia(ym), 'Plano de saúde', -m.plano.valor);
   });
@@ -2168,6 +2173,7 @@ function dumboCaixa() {
   d.gastos.forEach(x => add(x.data, x.desc || 'Gasto geral', -x.valor, x.criado));
   Object.entries(d.rendimentos).forEach(([ym, r]) => add(r.data || ultimoDia(ym), 'Rendimento', r.valor, r.criado));
   mesesEntre(k.data.slice(0, 7), hoje.slice(0, 7)).forEach(ym => dumboMes(ym).recs.forEach(x => add(ultimoDia(ym), x.c.nome, -x.valor)));
+  resgatesPara('dumbo').forEach(r => add(r.data, `Resgate · ${r.nome}`, r.valor, r.criado));
   movs.sort((a, b) => b.data.localeCompare(a.data));
   return { saldo: round2(k.saldo + sum(movs.map(m => m.valor))), movs, ancora: k };
 }
@@ -2478,6 +2484,8 @@ function abrirAplic(a, ym) {
     <p class="note">${doMes ? `Já existe um valor informado para ${nomeMes(ym)}.` : atual !== null ? `Sem valor informado em ${nomeMes(ym)}: está repetindo o último (${money(atual)}).` : a ? '' : 'Se deixar vazio, uso o valor aplicado.'} O bruto é o que o app do banco mostra (aplicado + rendimento), antes dos impostos.</p>
     <div class="fech" id="impPrev"></div>
     ${campo('obs', 'Comentário (opcional)', x.obs, 'placeholder="Ex.: vence em 2028"')}
+    ${a && atual ? `<div class="actions" style="margin-bottom:10px"><button type="button" class="btn-sec" data-resgatar>💸 Resgatar (tirar dinheiro)</button></div>` : ''}
+    ${a && (a.resgates || []).length ? `<p class="note">Resgates: ${a.resgates.map(r => `${dataCurta(r.data)} · ${money(r.valor)} → ${{ c6: 'C6', poup: 'Poupança', dumbo: 'Conta Dumbo', fora: 'outra conta' }[r.destino]}`).join(' · ')}</p>` : ''}
     ${botoesSheet(a)}`, {
     onInput() {
       const f = $('form'), bruto = f.valor.value.trim() ? parseBRL(f.valor.value) : (a ? atual : parseBRL(f.aplicado.value) || null);
@@ -2503,11 +2511,40 @@ function abrirAplic(a, ym) {
       return true;
     },
     onClick(ev) {
+      if (ev.target.closest('[data-resgatar]')) { abrirResgate(a, ym); return false; }
       if (!ev.target.closest('[data-del]')) return;
       return perguntar('Excluir esta aplicação e todo o histórico dela?', 'Excluir').then(ok => { if (ok) state.aplic.itens = state.aplic.itens.filter(y => y.id !== x.id); return ok; });
     },
   });
 }
+// Resgate: o dinheiro sai da aplicação e entra numa conta (não é ganho, então não conta como entrada do mês)
+function abrirResgate(a, ym) {
+  const antes = aplicValor(a, ym) || 0, hoje = hojeISO();
+  abrirFolha(`
+    ${cabecalho('Resgatar', esc(a.nome))}
+    <p class="note">Valor da aplicação antes do resgate: <b>${money(antes)}</b> (bruto).</p>
+    ${campoValor('caiu', 'Quanto caiu na conta (já sem impostos)', '')}
+    ${campoValor('depois', 'Quanto ficou na aplicação depois (bruto, como o banco mostra)', '')}
+    <p class="note">Se tirou tudo, coloque 0.</p>
+    <div class="grid2">
+      ${campoData('data', 'Data do resgate', ym === hoje.slice(0, 7) ? hoje : ultimoDia(ym))}
+      <label class="f"><span>O dinheiro foi para</span><select name="destino"><option value="c6">Carteira C6</option><option value="poup">Poupança</option><option value="dumbo">Conta Dumbo</option><option value="fora">Outra conta (fora do app)</option></select></label>
+    </div>
+    <div class="actions"><button type="submit" class="btn-save">Confirmar resgate</button></div>`, {
+    onSubmit() {
+      const f = $('form'), caiu = parseBRL(f.caiu.value), txt = f.depois.value.trim(), depois = parseBRL(txt), data = f.data.value || hoje;
+      if (!caiu) return f.caiu.focus();
+      if (!txt) return f.depois.focus();
+      const mes = data.slice(0, 7);
+      // o valor aplicado diminui na mesma proporção do que saiu (é assim que o banco calcula o imposto do que ficou)
+      if (antes > 0) a.aplicado = round2((a.aplicado || 0) * depois / antes);
+      a.vals = { ...a.vals, [mes]: depois };
+      (a.resgates ||= []).push({ id: uid(), data, valor: caiu, destino: f.destino.value, antes, depois, criado: agoraISO() });
+      return true;
+    },
+  });
+}
+
 function abrirCelAplic(id, ym) {
   const a = state.aplic.itens.find(y => y.id === id); if (a) abrirAplic(a, ym);
 }
