@@ -1328,7 +1328,10 @@ function c6Faturas() {
 }
 
 // Aplicações novas pagas com dinheiro de uma conta ('c6' | 'poup' | 'dumbo')
-const aplicacoesDe = conta => (state.aplic?.itens || []).filter(a => a.origem === conta && a.origemValor && a.data).map(a => ({ data: a.data, valor: a.origemValor, nome: a.nome, criado: a.criado }));
+const aplicacoesDe = conta => (state.aplic?.itens || []).flatMap(a => [
+  ...(a.origem === conta && a.origemValor && a.data ? [{ data: a.data, valor: a.origemValor, nome: a.nome, criado: a.criado }] : []),
+  ...(a.aportes || []).filter(p => p.origem === conta).map(p => ({ data: p.data, valor: p.valor, nome: a.nome, criado: p.criado })),
+]);
 
 // Resgates de aplicações que foram para uma conta ('c6' | 'poup' | 'dumbo')
 const resgatesPara = conta => (state.aplic?.itens || []).flatMap(a => (a.resgates || []).filter(r => r.destino === conta).map(r => ({ ...r, nome: a.nome })));
@@ -2419,11 +2422,14 @@ function aplicValor(a, ym) {
 const aplicRef = ym => ym === hojeISO().slice(0, 7) ? hojeISO() : ultimoDia(ym);
 
 // IOF e IR de uma aplicação (a = { regra, data, aplicado }) com valor bruto "bruto" no dia "ref"; null se faltam dados
-function aplicImposto(a, bruto, ref) {
-  const r = state.aplic.regras[a.regra];
-  if (!r || !a.data || !a.aplicado || bruto === null || bruto === undefined) return null;
-  const dias = Math.max(0, Math.floor((new Date(ref) - new Date(a.data)) / 864e5));
-  const rend = Math.max(0, round2(bruto - a.aplicado));
+// Aportes: a.aportes = [{ id, data, valor, principal, origem, criado }]; "principal" é o que ainda está aplicado daquele aporte
+const somaAportes = a => sum((a.aportes || []).map(p => p.principal ?? p.valor));
+// Lotes para o imposto: a aplicação inicial + cada aporte, cada um com a sua data
+const lotesAplic = a => [{ data: a.data, valor: round2((a.aplicado || 0) - somaAportes(a)), inicial: true },
+  ...(a.aportes || []).map(p => ({ data: p.data, valor: p.principal ?? p.valor, aporte: p }))].filter(l => l.valor > 0.004 && l.data);
+
+// Imposto de um lote: IOF (tabela de 30 dias) e IR (faixas por prazo) sobre o rendimento daquele lote
+function impostoLote(r, dias, rend) {
   const aliqIof = r.iof ? (dias >= 30 ? 0 : IOF_TAB[Math.max(1, dias) - 1]) : 0;
   const iof = round2(rend * aliqIof / 100);
   const irs = [...(r.ir || [])].sort((x, y) => (x.ate ?? 1e9) - (y.ate ?? 1e9));
@@ -2431,7 +2437,25 @@ function aplicImposto(a, bruto, ref) {
   const aliqIr = faixa ? faixa.aliq : 0;
   const ir = round2((rend - iof) * aliqIr / 100);
   const prox = faixa && faixa.ate !== null && irs[i + 1] ? { em: faixa.ate + 1 - dias, aliq: irs[i + 1].aliq } : null;
-  return { dias, rend, aliqIof, iof, aliqIr, ir, imposto: round2(iof + ir), liquido: round2(bruto - iof - ir), faltaIof: r.iof && dias < 30 ? 30 - dias : 0, prox };
+  return { aliqIof, iof, aliqIr, ir, prox, faltaIof: r.iof && dias < 30 ? 30 - dias : 0 };
+}
+
+// IOF e IR de uma aplicação com valor bruto "bruto" no dia "ref". O rendimento é dividido entre os lotes
+// pelo valor × tempo aplicado (o aporte mais antigo rendeu mais). null se faltam dados.
+function aplicImposto(a, bruto, ref) {
+  const r = state.aplic.regras[a.regra];
+  if (!r || !a.data || !a.aplicado || bruto === null || bruto === undefined) return null;
+  const diasDe = d => Math.max(0, Math.floor((new Date(ref) - new Date(d)) / 864e5));
+  const lotes = lotesAplic(a).filter(l => l.data <= ref).map(l => ({ ...l, dias: diasDe(l.data) }));
+  if (!lotes.length) return null;
+  const rend = Math.max(0, round2(bruto - a.aplicado));
+  const pesoTot = sum(lotes.map(l => l.valor * Math.max(1, l.dias)));
+  lotes.forEach(l => { l.rend = round2(rend * l.valor * Math.max(1, l.dias) / pesoTot); Object.assign(l, impostoLote(r, l.dias, l.rend)); l.imposto = round2(l.iof + l.ir); });
+  const iof = sum(lotes.map(l => l.iof)), ir = sum(lotes.map(l => l.ir));
+  // para o resumo: o lote mais recente (é o que tem o IOF e o IR mais altos)
+  const novo = lotes.reduce((m, l) => l.dias < m.dias ? l : m, lotes[0]);
+  return { dias: novo.dias, rend, aliqIof: novo.aliqIof, iof, aliqIr: novo.aliqIr, ir, imposto: round2(iof + ir), liquido: round2(bruto - iof - ir),
+    faltaIof: Math.max(...lotes.map(l => l.faltaIof)), prox: lotes.length === 1 ? novo.prox : null, lotes };
 }
 
 function aplicMes(ym) {
@@ -2509,31 +2533,32 @@ function abrirAplic(a, ym) {
     ${campo('nome', 'Nome', x.nome, 'placeholder="Ex.: CDB 100% CDI" required')}
     <div class="grid2">${campo('banco', 'Onde está', x.banco, 'placeholder="Ex.: C6 Bank"')}${campo('tipo', 'Tipo', x.tipo, 'placeholder="CDB, limite garantido..."')}</div>
     <label class="f"><span>Regra de imposto</span><select name="regra">${regras.map(([k, r]) => `<option value="${k}" ${k === x.regra ? 'selected' : ''}>${esc(r.nome)}</option>`).join('')}</select></label>
-    <div class="grid2">${campoData('data', 'Data da aplicação', x.data)}${campoValor('aplicado', 'Valor aplicado', x.aplicado)}</div>
+    <div class="grid2">${campoData('data', (x.aportes || []).length ? 'Data da 1ª aplicação' : 'Data da aplicação', x.data)}${campoValor('aplicado', (x.aportes || []).length ? 'Valor da 1ª aplicação' : 'Valor aplicado', round2((x.aplicado || 0) - somaAportes(x)))}</div>
     <label class="f"><span>De onde veio o dinheiro</span><select name="origem">${[['fora', 'Já estava aplicado / outra conta (não mexe em nada)'], ['c6', 'Carteira C6'], ['poup', 'Poupança'], ['dumbo', 'Conta Dumbo']].map(([v, t]) => `<option value="${v}" ${v === (x.origem || 'fora') ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
     <p class="note">Se escolher uma conta, o valor aplicado sai do saldo dela na data da aplicação. Não conta como gasto: o dinheiro só mudou de lugar.</p>
     ${campoValor('valor', `Valor bruto em ${nomeMes(ym)}`, atual)}
     <p class="note">${doMes ? `Já existe um valor informado para ${nomeMes(ym)}.` : atual !== null ? `Sem valor informado em ${nomeMes(ym)}: está repetindo o último (${money(atual)}).` : a ? '' : 'Se deixar vazio, uso o valor aplicado.'} O bruto é o que o app do banco mostra (aplicado + rendimento), antes dos impostos.</p>
     <div class="fech" id="impPrev"></div>
     ${campo('obs', 'Comentário (opcional)', x.obs, 'placeholder="Ex.: vence em 2028"')}
-    ${a && atual ? `<div class="actions" style="margin-bottom:10px"><button type="button" class="btn-sec" data-resgatar>💸 Resgatar (tirar dinheiro)</button></div>` : ''}
+    ${a ? `<div class="actions" style="margin-bottom:10px"><button type="button" class="btn-sec" data-aportar>➕ Aportar (colocar mais)</button>${atual ? '<button type="button" class="btn-sec" data-resgatar>💸 Resgatar (tirar)</button>' : ''}</div>` : ''}
     ${a && (a.resgates || []).length ? `<p class="note">Resgates: ${a.resgates.map(r => `${dataCurta(r.data)} · ${money(r.valor)} → ${{ c6: 'C6', poup: 'Poupança', dumbo: 'Conta Dumbo', fora: 'outra conta' }[r.destino]}`).join(' · ')}</p>` : ''}
     ${botoesSheet(a)}`, {
     onInput() {
       const f = $('form'), bruto = f.valor.value.trim() ? parseBRL(f.valor.value) : (a ? atual : parseBRL(f.aplicado.value) || null);
-      const t = aplicImposto({ regra: f.regra.value, data: f.data.value, aplicado: parseBRL(f.aplicado.value) }, bruto, aplicRef(ym));
+      const t = aplicImposto({ regra: f.regra.value, data: f.data.value, aplicado: round2(parseBRL(f.aplicado.value) + somaAportes(x)), aportes: x.aportes }, bruto, aplicRef(ym));
       const r = state.aplic.regras[f.regra.value];
       $('impPrev').innerHTML = t ? `
         <div class="t">Se resgatar ${ym === hojeISO().slice(0, 7) ? 'hoje' : 'no fim de ' + nomeMes(ym)} · ${t.dias} dias de aplicação</div>
         <div class="r"><span>Rendimento</span><span class="num">${money(t.rend)}</span></div>
         ${r.iof ? `<div class="r tax"><span>IOF (${t.aliqIof}%)${t.faltaIof ? ` · faltam ${t.faltaIof} dias` : ' · isento'}</span><span class="num">− ${money(t.iof)}</span></div>` : ''}
         ${t.aliqIr ? `<div class="r tax"><span>Imposto de Renda (${String(t.aliqIr).replace('.', ',')}%)</span><span class="num">− ${money(t.ir)}</span></div>` : ''}
-        <div class="r res"><span>Líquido</span><span class="num">${money(t.liquido)}</span></div>`
+        <div class="r res"><span>Líquido</span><span class="num">${money(t.liquido)}</span></div>
+        ${t.lotes.length > 1 ? `<div class="info"><div class="t">Cada aporte com o seu prazo</div>${t.lotes.map(l => `<div class="r"><span>${dataCurta(l.data)} · ${money(l.valor)} · ${l.dias}d${l.faltaIof ? ` · IOF ${l.aliqIof}%` : ''} · IR ${String(l.aliqIr).replace('.', ',')}%</span><span class="num">− ${money(l.imposto)}</span></div>`).join('')}<p>O rendimento é dividido entre os aportes pelo valor e pelo tempo aplicado.</p></div>` : ''}`
         : (f.regra.value === 'nenhum' ? '' : '<div class="t">Impostos</div><p class="note" style="margin:0">Informe a data da aplicação, o valor aplicado e o valor bruto para calcular o IOF e o Imposto de Renda.</p>');
     },
     onSubmit() {
-      const f = $('form'), n = { ...x, nome: f.nome.value.trim(), banco: f.banco.value.trim(), tipo: f.tipo.value.trim(), obs: f.obs.value.trim(), regra: f.regra.value, data: f.data.value, aplicado: parseBRL(f.aplicado.value), vals: { ...x.vals }, origem: f.origem.value };
-      if (n.origem !== 'fora') { if (!(x.resgates || []).length || x.origem !== n.origem) n.origemValor = n.aplicado; n.criado ||= agoraISO(); } else delete n.origemValor;
+      const f = $('form'), n = { ...x, nome: f.nome.value.trim(), banco: f.banco.value.trim(), tipo: f.tipo.value.trim(), obs: f.obs.value.trim(), regra: f.regra.value, data: f.data.value, aplicado: round2(parseBRL(f.aplicado.value) + somaAportes(x)), vals: { ...x.vals }, origem: f.origem.value };
+      if (n.origem !== 'fora') { if (!(x.resgates || []).length || x.origem !== n.origem) n.origemValor = parseBRL(f.aplicado.value); n.criado ||= agoraISO(); } else delete n.origemValor;
       if (!n.nome) return f.nome.focus();
       let v = f.valor.value.trim();
       if (!v && !a && n.aplicado) v = String(n.aplicado).replace('.', ',');
@@ -2545,11 +2570,47 @@ function abrirAplic(a, ym) {
     },
     onClick(ev) {
       if (ev.target.closest('[data-resgatar]')) { abrirResgate(a, ym); return false; }
+      if (ev.target.closest('[data-aportar]')) { abrirAporte(a, ym); return false; }
       if (!ev.target.closest('[data-del]')) return;
       return perguntar('Excluir esta aplicação e todo o histórico dela?', 'Excluir').then(ok => { if (ok) state.aplic.itens = state.aplic.itens.filter(y => y.id !== x.id); return ok; });
     },
   });
 }
+// Aporte: mais dinheiro na mesma aplicação, com data e origem próprias (o imposto dele conta desta data)
+function abrirAporte(a, ym) {
+  const hoje = hojeISO(), lista = (a.aportes || []);
+  abrirFolha(`
+    ${cabecalho('Aportar', esc(a.nome))}
+    <div class="grid2">${campoValor('valor', 'Valor do aporte', '')}${campoData('data', 'Data do aporte', ym === hoje.slice(0, 7) ? hoje : ultimoDia(ym))}</div>
+    <label class="f"><span>De onde veio o dinheiro</span><select name="origem">${[['c6', 'Carteira C6'], ['poup', 'Poupança'], ['dumbo', 'Conta Dumbo'], ['fora', 'Outra conta (fora do app)']].map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>
+    <p class="note">O valor sai da conta escolhida, sem contar como gasto, e é somado ao valor bruto da aplicação. O imposto desse aporte conta a partir desta data.</p>
+    ${lista.length ? `<div class="fech"><div class="t">Aportes anteriores</div>${lista.map(p => `<div class="r"><span>${dataCurta(p.data)} · ${NOMES_CONTA[p.origem] || p.origem}</span><span class="num">${money(p.valor)}</span></div>`).join('')}</div>` : ''}
+    <div class="actions">${lista.length ? '<button type="button" class="btn-del" data-desfazer>Desfazer o último</button>' : ''}<button type="submit" class="btn-save">Confirmar aporte</button></div>`, {
+    onSubmit() {
+      const f = $('form'), valor = parseBRL(f.valor.value), data = f.data.value || hoje;
+      if (!valor) return f.valor.focus();
+      const mes = data.slice(0, 7), bruto = aplicValor(a, mes) || 0;
+      (a.aportes ||= []).push({ id: uid(), data, valor, principal: valor, origem: f.origem.value, criado: agoraISO() });
+      a.aplicado = round2((a.aplicado || 0) + valor);
+      a.vals = { ...a.vals, [mes]: round2(bruto + valor) };
+      return true;
+    },
+    onClick(e) {
+      if (!e.target.closest('[data-desfazer]')) return;
+      const ult = lista[lista.length - 1];
+      return perguntar(`Desfazer o aporte de ${money(ult.valor)} em ${dataCurta(ult.data)}? O valor volta para a conta de origem e sai da aplicação.`, 'Desfazer').then(ok => {
+        if (ok) {
+          const mes = ult.data.slice(0, 7), p = ult.principal ?? ult.valor;
+          a.aportes = lista.slice(0, -1);
+          a.aplicado = round2(a.aplicado - p);
+          if (a.vals[mes] !== undefined) a.vals = { ...a.vals, [mes]: round2(a.vals[mes] - p) };
+        }
+        return ok;
+      });
+    },
+  });
+}
+
 // Resgate: o dinheiro sai da aplicação e entra numa conta (não é ganho, então não conta como entrada do mês)
 function abrirResgate(a, ym) {
   const antes = aplicValor(a, ym) || 0, hoje = hojeISO();
@@ -2570,7 +2631,11 @@ function abrirResgate(a, ym) {
       if (!txt) return f.depois.focus();
       const mes = data.slice(0, 7);
       // o valor aplicado diminui na mesma proporção do que saiu (é assim que o banco calcula o imposto do que ficou)
-      if (antes > 0) a.aplicado = round2((a.aplicado || 0) * depois / antes);
+      if (antes > 0) {
+        const fator = depois / antes;
+        a.aplicado = round2((a.aplicado || 0) * fator);
+        (a.aportes || []).forEach(p => { p.principal = round2((p.principal ?? p.valor) * fator); });
+      }
       a.vals = { ...a.vals, [mes]: depois };
       (a.resgates ||= []).push({ id: uid(), data, valor: caiu, destino: f.destino.value, antes, depois, criado: agoraISO() });
       return true;
