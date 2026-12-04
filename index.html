@@ -1335,12 +1335,13 @@ const MOEDAS = { usd: { nome: 'Dólar', simb: 'US$' }, eur: { nome: 'Euro', simb
 const fmtMoeda = (k, v) => `${MOEDAS[k].simb} ${num(v)}`;
 function moedaSaldo(k) {
   const movs = (state.aplic?.moedas?.[k]?.movs || []).slice().sort((a, b) => a.data.localeCompare(b.data) || (a.criado || '').localeCompare(b.criado || ''));
-  let qtd = 0, reais = 0;
+  let qtd = 0, reais = 0, semCusto = false;
   for (const m of movs) {
-    if (m.tipo === 'compra') { qtd = round2(qtd + m.qtd); reais = round2(reais + m.reais); }
+    if (m.tipo === 'inicial') { qtd = round2(qtd + m.qtd); semCusto = true; }
+    else if (m.tipo === 'compra') { qtd = round2(qtd + m.qtd); reais = round2(reais + m.reais); }
     else { const custo = qtd > 0 ? round2(reais * Math.min(m.qtd, qtd) / qtd) : 0; qtd = round2(Math.max(0, qtd - m.qtd)); reais = qtd > 0 ? round2(reais - custo) : 0; }
   }
-  return { qtd, reais, movs };
+  return { qtd, reais, semCusto, movs };
 }
 // Compras de moeda pagas com uma conta ('c6' | 'poup' | 'dumbo')
 const comprasMoedaDe = conta => Object.entries(MOEDAS).flatMap(([k, mo]) => (state.aplic?.moedas?.[k]?.movs || [])
@@ -2466,7 +2467,7 @@ function renderAplicResumo(ym) {
     ${vazias.length ? `<section class="box"><header><h2>Sem valor em ${nomeMes(ym)}<small>começam em outro mês</small></h2></header><div class="rows">${vazias.map(a => linhaC6(esc(a.nome), 'toque para informar o valor deste mês', '–', `data-aplic="item" data-rid="${a.id}"`)).join('')}</div></section>` : ''}
     <p class="hint">O último valor informado vale até você informar um novo. Atualize uma vez por mês e o total acompanha.</p>
     <section class="box"><header><h2>Moedas<small>dólar e euro guardados · fora do total</small></h2></header><div class="rows">
-      ${Object.entries(MOEDAS).map(([k, mo]) => { const m = moedaSaldo(k); return linhaC6(mo.nome, m.qtd ? `pago ${money(m.reais)}` : 'toque para registrar uma compra', m.qtd ? fmtMoeda(k, m.qtd) : '–', `data-aplic="moeda" data-rid="${k}"`); }).join('')}
+      ${Object.entries(MOEDAS).map(([k, mo]) => { const m = moedaSaldo(k); return linhaC6(mo.nome, m.qtd ? (m.reais ? `pago ${money(m.reais)}${m.semCusto ? ' + saldo antigo' : ''}` : 'saldo antigo, sem valor em reais') : 'toque para registrar', m.qtd ? fmtMoeda(k, m.qtd) : '–', `data-aplic="moeda" data-rid="${k}"`); }).join('')}
     </div></section>
     <p class="hint" style="text-align:center"><a href="#" data-aplic="regras">⚙ Regras de imposto</a></p>`;
 }
@@ -2570,10 +2571,10 @@ function abrirResgate(a, ym) {
 const NOMES_CONTA = { c6: 'Carteira C6', poup: 'Poupança', dumbo: 'Conta Dumbo', fora: 'outra conta' };
 function abrirMoeda(k) {
   const mo = MOEDAS[k], m = moedaSaldo(k), hoje = hojeISO();
-  const hist = m.movs.slice().reverse().slice(0, 8).map(x => `<div class="r"><span>${dataCurta(x.data).slice(0, 5)} · ${x.tipo === 'compra' ? `comprei (${NOMES_CONTA[x.conta]})` : 'usei / vendi'}</span><span class="num">${x.tipo === 'compra' ? '+' : '−'} ${fmtMoeda(k, x.qtd)}${x.tipo === 'compra' ? ` · ${money(x.reais)}` : ''}</span></div>`).join('');
+  const hist = m.movs.slice().reverse().slice(0, 8).map(x => `<div class="r"><span>${dataCurta(x.data).slice(0, 5)} · ${x.tipo === 'compra' ? `comprei (${NOMES_CONTA[x.conta]})` : x.tipo === 'inicial' ? 'já tinha' : 'usei / vendi'}</span><span class="num">${x.tipo === 'uso' ? '−' : '+'} ${fmtMoeda(k, x.qtd)}${x.tipo === 'compra' ? ` · ${money(x.reais)}` : ''}</span></div>`).join('');
   abrirFolha(`
-    ${cabecalho(mo.nome, m.qtd ? `você tem ${fmtMoeda(k, m.qtd)} · pago ${money(m.reais)}` : 'nada guardado ainda')}
-    ${escolha('tipo', [['compra', 'Comprei', 'sai de uma conta'], ['uso', 'Usei / vendi', 'diminui o que tenho']], 'compra')}
+    ${cabecalho(mo.nome, m.qtd ? `você tem ${fmtMoeda(k, m.qtd)}${m.reais ? ` · pago ${money(m.reais)}` : ''}` : 'nada guardado ainda')}
+    ${escolha('tipo', [['compra', 'Comprei', 'sai de uma conta'], ['uso', 'Usei / vendi', 'diminui o que tenho'], ['inicial', 'Já tinha', 'saldo antigo, sem valor em reais']], 'compra')}
     <div class="grid2">${campoValor('qtd', `Quantidade (${mo.simb})`, '')}${campoData('data', 'Data', hoje)}</div>
     <div id="boxCompra">
       <div class="grid2">${campoValor('reais', 'Quanto paguei (R$)', '')}
@@ -2597,7 +2598,7 @@ function abrirMoeda(k) {
     onClick(e) {
       if (!e.target.closest('[data-desfazer]')) return;
       const ult = m.movs.slice().sort((a, b) => (a.criado || a.data).localeCompare(b.criado || b.data)).pop();
-      return perguntar(`Desfazer o último movimento (${ult.tipo === 'compra' ? 'compra' : 'uso'} de ${fmtMoeda(k, ult.qtd)} em ${dataCurta(ult.data)})?`, 'Desfazer').then(ok => {
+      return perguntar(`Desfazer o último movimento (${{ compra: 'compra', uso: 'uso', inicial: 'saldo antigo' }[ult.tipo]} de ${fmtMoeda(k, ult.qtd)} em ${dataCurta(ult.data)})?`, 'Desfazer').then(ok => {
         if (ok) state.aplic.moedas[k].movs = state.aplic.moedas[k].movs.filter(x => x.id !== ult.id);
         return ok;
       });
@@ -2788,7 +2789,7 @@ function renderTotal() {
       ${conta ? linhaC6('Toca Lab · seu líquido', 'a empresa te deve (sai como pró-labore ou lucros)', money(conta.seu), 'data-total="ir" data-rid="conta"') : linhaC6('Toca Lab', 'configure a Conta Itaú Empresa', '–', 'data-total="ir" data-rid="conta"')}
       ${conta ? linhaC6('Toca Lab · caixa da empresa', 'reserva para boletos e colchão', money(conta.caixa), 'data-total="ir" data-rid="conta"') : ''}
       ${linhaC6('Conta Dumbo', 'caixa da Dumbo House', dumbo ? money(dumbo.saldo) : '–', 'data-total="ir" data-rid="dumbo-resumo"')}
-      ${Object.keys(MOEDAS).map(k => { const m = moedaSaldo(k); return m.qtd ? linhaC6(MOEDAS[k].nome, `${fmtMoeda(k, m.qtd)} · valor pago`, money(m.reais), 'data-total="ir" data-rid="aplic-resumo"') : ''; }).join('')}
+      ${Object.keys(MOEDAS).map(k => { const m = moedaSaldo(k); return m.qtd ? linhaC6(MOEDAS[k].nome, 'guardado na moeda', fmtMoeda(k, m.qtd), 'data-total="ir" data-rid="aplic-resumo"') : ''; }).join('')}
     </div></section>
 
     <section class="box"><header><h2>Para onde vai o dinheiro<small>despesas de ${periodo} · toque numa fatia</small></h2></header>
