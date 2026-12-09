@@ -1335,6 +1335,13 @@ const aplicacoesDe = conta => (state.aplic?.itens || []).flatMap(a => [
   ...(a.aportes || []).filter(p => p.origem === conta).map(p => ({ data: p.data, valor: p.valor, nome: a.nome, criado: p.criado })),
 ]);
 
+// Transferências entre contas: { id, de, para, valor, data, obs, criado } (não são entrada nem saída do mês)
+const CONTAS_TRANSF = { c6: 'Carteira C6', poup: 'Poupança', dumbo: 'Conta Dumbo', xp: 'Conta XP' };
+const transfMovs = conta => (state.transf || []).flatMap(t => [
+  ...(t.de === conta ? [{ data: t.data, valor: -t.valor, desc: `Transferência para ${CONTAS_TRANSF[t.para]}`, criado: t.criado }] : []),
+  ...(t.para === conta ? [{ data: t.data, valor: t.valor, desc: `Transferência de ${CONTAS_TRANSF[t.de]}`, criado: t.criado }] : []),
+]);
+
 // Resgates de aplicações que foram para uma conta ('c6' | 'poup' | 'dumbo')
 const resgatesPara = conta => (state.aplic?.itens || []).flatMap(a => (a.resgates || []).filter(r => r.destino === conta).map(r => ({ ...r, nome: a.nome })));
 
@@ -1383,6 +1390,7 @@ function c6Caixa() {
   resgatesPara('c6').forEach(r => add(r.data, `Resgate · ${r.nome}`, r.valor, r.criado));
   aplicacoesDe('c6').forEach(r => add(r.data, `Aplicado em ${r.nome}`, -r.valor, r.criado));
   comprasMoedaDe('c6').forEach(m => add(m.data, `Compra de ${m.nome.toLowerCase()}`, -m.reais, m.criado));
+  transfMovs('c6').forEach(t => add(t.data, t.desc, t.valor, t.criado));
   movs.sort((a, b) => b.data.localeCompare(a.data));
   const saldo = round2(k.saldo + sum(movs.map(m => m.valor)));
 
@@ -1409,7 +1417,7 @@ function boxCarteira() {
   return `
     <section class="box"><header><h2>Carteira C6<small>saldo informado em ${dataCurta(cx.ancora.data)} + o que aconteceu depois</small></h2><button class="add ghost" data-c6="saldo">Atualizar saldo</button></header>
       <div class="kpi"><div class="big ${cx.saldo < 0 ? 'neg' : ''}" style="font-size:30px">${money(cx.saldo)}</div>
-        <p>${cx.movs.length ? `${cx.movs.length} ${cx.movs.length === 1 ? 'movimento' : 'movimentos'} desde o saldo informado · <a href="#" data-c6="movs">ver</a>` : 'Nenhum movimento depois do saldo informado.'}</p></div>
+        <p>${cx.movs.length ? `${cx.movs.length} ${cx.movs.length === 1 ? 'movimento' : 'movimentos'} desde o saldo informado · <a href="#" data-c6="movs">ver</a>` : 'Nenhum movimento depois do saldo informado.'} · <a href="#" data-transf="c6">↔ transferir</a></p></div>
       ${cx.faturas.length || cx.fixosPend.length ? `<div class="rows" style="border-top:1px solid var(--line)">${cx.faturas.map(linhaFat).join('')}
         ${cx.fixosPend.map(x => `<div class="row click" data-c6="fixo-pagar" data-rid="${x.f.id}"><div class="t">${esc(x.f.nome)}<small>fixo de ${nomeMes(x.ym)} · a pagar</small></div><div class="v num">${money(x.valor)}</div><span class="mini pay">Paguei</span></div>`).join('')}
         ${cx.aPagar ? linhaC6('Depois de pagar o que falta', `${money(cx.aPagar)} a pagar (faturas fechadas e fixos do mês)`, money(cx.depois), '', 'tot') : ''}</div>` : ''}
@@ -1671,6 +1679,7 @@ function poupCaixa() {
   resgatesPara('poup').forEach(r => add(r.data, `Resgate · ${r.nome}`, r.valor, r.criado));
   aplicacoesDe('poup').forEach(r => add(r.data, `Aplicado em ${r.nome}`, -r.valor, r.criado));
   comprasMoedaDe('poup').forEach(m => add(m.data, `Compra de ${m.nome.toLowerCase()}`, -m.reais, m.criado));
+  transfMovs('poup').forEach(t => add(t.data, t.desc, t.valor, t.criado));
   mesesEntre(k.data.slice(0, 7), hoje.slice(0, 7)).forEach(ym => { // taxa e plano saem no último dia do mês
     const m = poupMes(ym); add(ultimoDia(ym), 'Taxa mensal', -m.taxa.valor); add(ultimoDia(ym), 'Plano de saúde', -m.plano.valor);
   });
@@ -1699,7 +1708,7 @@ function boxSaldoPoup() {
   return `
     <section class="box"><header><h2>Saldo da poupança<small>informado em ${dataCurta(cx.ancora.data)} + o que aconteceu depois</small></h2><button class="add ghost" data-poup="saldo">Atualizar saldo</button></header>
       <div class="kpi"><div class="big ${cx.saldo < 0 ? 'neg' : ''}" style="font-size:30px">${money(cx.saldo)}</div>
-        <p>${cx.movs.length ? `${cx.movs.length} ${cx.movs.length === 1 ? 'movimento' : 'movimentos'} desde o saldo informado · <a href="#" data-poup="movs">ver</a>` : 'Nenhum movimento depois do saldo informado.'}</p></div>
+        <p>${cx.movs.length ? `${cx.movs.length} ${cx.movs.length === 1 ? 'movimento' : 'movimentos'} desde o saldo informado · <a href="#" data-poup="movs">ver</a>` : 'Nenhum movimento depois do saldo informado.'} · <a href="#" data-transf="poup">↔ transferir</a></p></div>
     </section>`;
 }
 
@@ -2205,6 +2214,7 @@ function dumboCaixa() {
   resgatesPara('dumbo').forEach(r => add(r.data, `Resgate · ${r.nome}`, r.valor, r.criado));
   aplicacoesDe('dumbo').forEach(r => add(r.data, `Aplicado em ${r.nome}`, -r.valor, r.criado));
   comprasMoedaDe('dumbo').forEach(m => add(m.data, `Compra de ${m.nome.toLowerCase()}`, -m.reais, m.criado));
+  transfMovs('dumbo').forEach(t => add(t.data, t.desc, t.valor, t.criado));
   movs.sort((a, b) => b.data.localeCompare(a.data));
   return { saldo: round2(k.saldo + sum(movs.map(m => m.valor))), movs, ancora: k };
 }
@@ -2226,7 +2236,7 @@ function boxSaldoDumbo() {
   return `
     <section class="box"><header><h2>Saldo da conta<small>informado em ${dataCurta(cx.ancora.data)} + o que aconteceu depois</small></h2><button class="add ghost" data-dumbo="saldo">Atualizar saldo</button></header>
       <div class="kpi"><div class="big ${cx.saldo < 0 ? 'neg' : ''}" style="font-size:30px">${money(cx.saldo)}</div>
-        <p>${cx.movs.length ? `${cx.movs.length} ${cx.movs.length === 1 ? 'movimento' : 'movimentos'} desde o saldo informado · <a href="#" data-dumbo="movs">ver</a>` : 'Nenhum movimento depois do saldo informado.'}</p></div>
+        <p>${cx.movs.length ? `${cx.movs.length} ${cx.movs.length === 1 ? 'movimento' : 'movimentos'} desde o saldo informado · <a href="#" data-dumbo="movs">ver</a>` : 'Nenhum movimento depois do saldo informado.'} · <a href="#" data-transf="dumbo">↔ transferir</a></p></div>
     </section>`;
 }
 
@@ -3187,7 +3197,7 @@ async function sairConta() {
 
 // ================= XP Investimentos (conta normal da XP + visão das aplicações que estão lá) =================
 function xpVazio() { return { entradas: [], gastos: [], carteira: null }; }
-function completaXp(s) { s.xp = { ...xpVazio(), ...(s.xp || {}) }; return s; }
+function completaXp(s) { s.xp = { ...xpVazio(), ...(s.xp || {}) }; s.transf ||= []; return s; }
 const ehDaXP = a => /\bxp\b/i.test(a.banco || '');
 
 function xpMes(ym) {
@@ -3213,6 +3223,7 @@ function xpCaixa() {
   resgatesPara('xp').forEach(r => add(r.data, `Resgate · ${r.nome}`, r.valor, r.criado));
   aplicacoesDe('xp').forEach(r => add(r.data, `Aplicado em ${r.nome}`, -r.valor, r.criado));
   comprasMoedaDe('xp').forEach(m => add(m.data, `Compra de ${m.nome.toLowerCase()}`, -m.reais, m.criado));
+  transfMovs('xp').forEach(t => add(t.data, t.desc, t.valor, t.criado));
   movs.sort((a, b) => b.data.localeCompare(a.data));
   return { saldo: round2(k.saldo + sum(movs.map(m => m.valor))), movs, ancora: k };
 }
@@ -3230,7 +3241,7 @@ function renderXp() {
     </section>` : `
     <section class="box"><header><h2>Saldo da conta<small>informado em ${dataCurta(cx.ancora.data)} + o que aconteceu depois</small></h2><button class="add ghost" data-xp="saldo">Atualizar saldo</button></header>
       <div class="kpi"><div class="big ${cx.saldo < 0 ? 'neg' : ''}" style="font-size:30px">${money(cx.saldo)}</div>
-        <p>${cx.movs.length ? `${cx.movs.length} ${cx.movs.length === 1 ? 'movimento' : 'movimentos'} desde o saldo informado · <a href="#" data-xp="movs">ver</a>` : 'Nenhum movimento depois do saldo informado.'}</p></div>
+        <p>${cx.movs.length ? `${cx.movs.length} ${cx.movs.length === 1 ? 'movimento' : 'movimentos'} desde o saldo informado · <a href="#" data-xp="movs">ver</a>` : 'Nenhum movimento depois do saldo informado.'} · <a href="#" data-transf="xp">↔ transferir</a></p></div>
     </section>`;
   return `
     ${saldo}
@@ -3307,15 +3318,48 @@ function xpAcao(a, id) {
   }
 }
 
+function abrirTransferir(de = 'c6') {
+  const hoje = hojeISO(), lista = (state.transf || []).slice().sort((a, b) => (b.data + (b.criado || '')).localeCompare(a.data + (a.criado || '')));
+  const opc = sel => Object.entries(CONTAS_TRANSF).map(([v, t]) => `<option value="${v}" ${v === sel ? 'selected' : ''}>${t}</option>`).join('');
+  abrirFolha(`
+    ${cabecalho('Transferir entre contas', 'o dinheiro só muda de lugar: não é entrada nem saída do mês')}
+    <div class="grid2">
+      <label class="f"><span>De</span><select name="de">${opc(de)}</select></label>
+      <label class="f"><span>Para</span><select name="para">${opc(de === 'c6' ? 'poup' : 'c6')}</select></label>
+    </div>
+    <div class="grid2">${campoValor('valor', 'Valor', '')}${campoData('data', 'Data', hoje)}</div>
+    ${campo('obs', 'Comentário (opcional)', '', 'placeholder="Ex.: para pagar a fatura"')}
+    <p class="note" id="transfMsg" style="color:var(--negative)"></p>
+    ${lista.length ? `<div class="fech"><div class="t">Últimas transferências · toque para desfazer</div>${lista.slice(0, 8).map(t => `<div class="r" data-tdel="${t.id}" style="cursor:pointer"><span>${dataCurta(t.data).slice(0, 5)} · ${CONTAS_TRANSF[t.de]} → ${CONTAS_TRANSF[t.para]}${t.obs ? ' · ' + esc(t.obs) : ''}</span><span class="num">${money(t.valor)} ×</span></div>`).join('')}</div>` : ''}
+    <div class="actions"><button type="submit" class="btn-save">Transferir</button></div>`, {
+    onSubmit() {
+      const f = $('form'), valor = parseBRL(f.valor.value);
+      if (f.de.value === f.para.value) { $('transfMsg').textContent = 'Escolha contas diferentes em "De" e "Para".'; return; }
+      if (!valor) return f.valor.focus();
+      (state.transf ||= []).push({ id: uid(), de: f.de.value, para: f.para.value, valor, data: f.data.value || hoje, obs: f.obs.value.trim(), criado: agoraISO() });
+      return true;
+    },
+    onClick(e) {
+      const d = e.target.closest('[data-tdel]'); if (!d) return;
+      const t = state.transf.find(x => x.id === d.dataset.tdel);
+      return perguntar(`Desfazer a transferência de ${money(t.valor)} de ${CONTAS_TRANSF[t.de]} para ${CONTAS_TRANSF[t.para]} (${dataCurta(t.data)})?`, 'Desfazer').then(ok => {
+        if (ok) state.transf = state.transf.filter(x => x.id !== t.id);
+        return ok;
+      });
+    },
+  });
+}
+
 function abrirMais() {
   abrirFolha(`
     ${cabecalho('Mais', 'outras telas do app')}
     <div class="actions" style="flex-direction:column">
       <button type="button" class="btn-sec" data-ir="aplic-resumo">📈 Aplicações</button>
       <button type="button" class="btn-sec" data-ir="xp-resumo">🏦 XP Investimentos</button>
+      <button type="button" class="btn-sec" data-transf-mais>↔ Transferir entre contas</button>
       <button type="button" class="btn-sec" data-ir="total-resumo">📊 Total geral e gráficos</button>
       <button type="button" class="btn-sec" data-ir="config-geral">⚙️ Configurações</button>
-    </div>`, { onClick(e) { const b = e.target.closest('[data-ir]'); if (b) { fecharFolha(); irPara(b.dataset.ir); return false; } } });
+    </div>`, { onClick(e) { if (e.target.closest('[data-transf-mais]')) { abrirTransferir(); return false; } const b = e.target.closest('[data-ir]'); if (b) { fecharFolha(); irPara(b.dataset.ir); return false; } } });
 }
 
 // ================= Telas =================
@@ -4292,6 +4336,8 @@ $('main').addEventListener('click', e => {
   if (cf) { e.preventDefault(); return configAcao(cf.dataset.cfg, cf.dataset.rid); }
   const to = t.closest('[data-total]');
   if (to) { e.preventDefault(); return totalAcao(to.dataset.total, to.dataset.rid); }
+  const tf = t.closest('[data-transf]');
+  if (tf) { e.preventDefault(); return abrirTransferir(tf.dataset.transf); }
   const xa = t.closest('[data-xp]');
   if (xa) { e.preventDefault(); return xpAcao(xa.dataset.xp, xa.dataset.rid); }
   const ap = t.closest('[data-aplic]');
@@ -4353,7 +4399,7 @@ $('main').addEventListener('click', e => {
   if (t.closest('[data-limpar]')) {
     e.preventDefault();
     perguntar('Apagar todos os dados de exemplo? Isso apaga os projetos e a conta.', 'Apagar').then(ok => {
-      if (ok) { state = { exemplo: false, projetos: [], conta: contaVazia(), c6: state.c6, poup: state.poup, credito: state.credito, dumbo: state.dumbo, aplic: state.aplic, total: state.total, xp: state.xp }; save(); render(); }
+      if (ok) { state = { exemplo: false, projetos: [], conta: contaVazia(), c6: state.c6, poup: state.poup, credito: state.credito, dumbo: state.dumbo, aplic: state.aplic, total: state.total, xp: state.xp, transf: state.transf || [] }; save(); render(); }
     });
   }
 });
