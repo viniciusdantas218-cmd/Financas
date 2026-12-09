@@ -493,6 +493,7 @@ function seed() {
     credito: creditoVazio(),
     dumbo: dumboVazio(),
     aplic: aplicVazio(),
+    xp: xpVazio(),
     total: totalVazio(),
   };
 }
@@ -502,7 +503,7 @@ function load() {
     if (s && Array.isArray(s.projetos)) {
       s.conta = { ...contaVazia(), ...(s.conta || {}) };
       s.conta.cfg = { ...CFG_PADRAO, ...s.conta.cfg };
-      return completaTotal(completaAplic(completaDumbo(completaCredito(completaPoup(completaC6(s))))));
+      return completaXp(completaTotal(completaAplic(completaDumbo(completaCredito(completaPoup(completaC6(s)))))));
     }
   } catch (e) {}
   return seed();
@@ -521,12 +522,13 @@ const ABAS = {
   cred: { titulo: 'Crédito', telas: [['cred-compras', 'Compras'], ['cred-grade', 'Faturas por mês']] },
   dumbo: { titulo: 'Dumbo', telas: [['dumbo-resumo', 'Resumo'], ['dumbo-mensais', 'Mensais e parcelas']] },
   aplic: { titulo: 'Aplicações', telas: [['aplic-resumo', 'Aplicações']] },
+  xp: { titulo: 'XP Investimentos', telas: [['xp-resumo', 'Resumo']] },
   total: { titulo: 'Total geral', telas: [['total-resumo', 'Total geral']] },
   config: { titulo: 'Configurações', telas: [['config-geral', 'Configurações']] },
   toca: { titulo: 'Toca Lab', telas: [['projetos', 'Projetos'], ['conta', 'Conta Itaú Empresa']] },
 };
-const abaDe = tela => tela.startsWith('c6-') ? 'c6' : tela.startsWith('poup-') ? 'poup' : tela.startsWith('cred-') ? 'cred' : tela.startsWith('dumbo-') ? 'dumbo' : tela.startsWith('aplic-') ? 'aplic' : tela.startsWith('total-') ? 'total' : tela.startsWith('config-') ? 'config' : 'toca';
-let view = { tela: 'c6-resumo', ano: today.getFullYear(), mes: today.getMonth(), ultima: { c6: 'c6-resumo', poup: 'poup-resumo', cred: 'cred-compras', dumbo: 'dumbo-resumo', aplic: 'aplic-resumo', total: 'total-resumo', config: 'config-geral', toca: 'projetos' } }; // mes = 'ano' para a visão anual
+const abaDe = tela => tela.startsWith('c6-') ? 'c6' : tela.startsWith('poup-') ? 'poup' : tela.startsWith('cred-') ? 'cred' : tela.startsWith('dumbo-') ? 'dumbo' : tela.startsWith('aplic-') ? 'aplic' : tela.startsWith('xp-') ? 'xp' : tela.startsWith('total-') ? 'total' : tela.startsWith('config-') ? 'config' : 'toca';
+let view = { tela: 'c6-resumo', ano: today.getFullYear(), mes: today.getMonth(), ultima: { c6: 'c6-resumo', poup: 'poup-resumo', cred: 'cred-compras', dumbo: 'dumbo-resumo', aplic: 'aplic-resumo', xp: 'xp-resumo', total: 'total-resumo', config: 'config-geral', toca: 'projetos' } }; // mes = 'ano' para a visão anual
 try {
   const t = localStorage.getItem(KEY + '.tela');
   if (t && ABAS[abaDe(t)].telas.some(x => x[0] === t)) { view.tela = t; view.ultima[abaDe(t)] = t; }
@@ -2534,14 +2536,14 @@ function abrirAplic(a, ym) {
     <div class="grid2">${campo('banco', 'Onde está', x.banco, 'placeholder="Ex.: C6 Bank"')}${campo('tipo', 'Tipo', x.tipo, 'placeholder="CDB, limite garantido..."')}</div>
     <label class="f"><span>Regra de imposto</span><select name="regra">${regras.map(([k, r]) => `<option value="${k}" ${k === x.regra ? 'selected' : ''}>${esc(r.nome)}</option>`).join('')}</select></label>
     <div class="grid2">${campoData('data', (x.aportes || []).length ? 'Data da 1ª aplicação' : 'Data da aplicação', x.data)}${campoValor('aplicado', (x.aportes || []).length ? 'Valor da 1ª aplicação' : 'Valor aplicado', round2((x.aplicado || 0) - somaAportes(x)))}</div>
-    <label class="f"><span>De onde veio o dinheiro</span><select name="origem">${[['fora', 'Já estava aplicado / outra conta (não mexe em nada)'], ['c6', 'Carteira C6'], ['poup', 'Poupança'], ['dumbo', 'Conta Dumbo']].map(([v, t]) => `<option value="${v}" ${v === (x.origem || 'fora') ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <label class="f"><span>De onde veio o dinheiro</span><select name="origem">${[['fora', 'Já estava aplicado / outra conta (não mexe em nada)'], ['c6', 'Carteira C6'], ['poup', 'Poupança'], ['dumbo', 'Conta Dumbo'], ['xp', 'Conta XP']].map(([v, t]) => `<option value="${v}" ${v === (x.origem || 'fora') ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
     <p class="note">Se escolher uma conta, o valor aplicado sai do saldo dela na data da aplicação. Não conta como gasto: o dinheiro só mudou de lugar.</p>
     ${campoValor('valor', `Valor bruto em ${nomeMes(ym)}`, atual)}
     <p class="note">${doMes ? `Já existe um valor informado para ${nomeMes(ym)}.` : atual !== null ? `Sem valor informado em ${nomeMes(ym)}: está repetindo o último (${money(atual)}).` : a ? '' : 'Se deixar vazio, uso o valor aplicado.'} O bruto é o que o app do banco mostra (aplicado + rendimento), antes dos impostos.</p>
     <div class="fech" id="impPrev"></div>
     ${campo('obs', 'Comentário (opcional)', x.obs, 'placeholder="Ex.: vence em 2028"')}
     ${a ? `<div class="actions" style="margin-bottom:10px"><button type="button" class="btn-sec" data-aportar>➕ Aportar (colocar mais)</button>${atual ? '<button type="button" class="btn-sec" data-resgatar>💸 Resgatar (tirar)</button>' : ''}</div>` : ''}
-    ${a && (a.resgates || []).length ? `<p class="note">Resgates: ${a.resgates.map(r => `${dataCurta(r.data)} · ${money(r.valor)} → ${{ c6: 'C6', poup: 'Poupança', dumbo: 'Conta Dumbo', fora: 'outra conta' }[r.destino]}`).join(' · ')}</p>` : ''}
+    ${a && (a.resgates || []).length ? `<p class="note">Resgates: ${a.resgates.map(r => `${dataCurta(r.data)} · ${money(r.valor)} → ${NOMES_CONTA[r.destino]}`).join(' · ')}</p>` : ''}
     ${botoesSheet(a)}`, {
     onInput() {
       const f = $('form'), bruto = f.valor.value.trim() ? parseBRL(f.valor.value) : (a ? atual : parseBRL(f.aplicado.value) || null);
@@ -2582,7 +2584,7 @@ function abrirAporte(a, ym) {
   abrirFolha(`
     ${cabecalho('Aportar', esc(a.nome))}
     <div class="grid2">${campoValor('valor', 'Valor do aporte', '')}${campoData('data', 'Data do aporte', ym === hoje.slice(0, 7) ? hoje : ultimoDia(ym))}</div>
-    <label class="f"><span>De onde veio o dinheiro</span><select name="origem">${[['c6', 'Carteira C6'], ['poup', 'Poupança'], ['dumbo', 'Conta Dumbo'], ['fora', 'Outra conta (fora do app)']].map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>
+    <label class="f"><span>De onde veio o dinheiro</span><select name="origem">${[['c6', 'Carteira C6'], ['poup', 'Poupança'], ['dumbo', 'Conta Dumbo'], ['xp', 'Conta XP'], ['fora', 'Outra conta (fora do app)']].map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>
     <p class="note">O valor sai da conta escolhida, sem contar como gasto, e é somado ao valor bruto da aplicação. O imposto desse aporte conta a partir desta data.</p>
     ${lista.length ? `<div class="fech"><div class="t">Aportes anteriores</div>${lista.map(p => `<div class="r"><span>${dataCurta(p.data)} · ${NOMES_CONTA[p.origem] || p.origem}</span><span class="num">${money(p.valor)}</span></div>`).join('')}</div>` : ''}
     <div class="actions">${lista.length ? '<button type="button" class="btn-del" data-desfazer>Desfazer o último</button>' : ''}<button type="submit" class="btn-save">Confirmar aporte</button></div>`, {
@@ -2622,7 +2624,7 @@ function abrirResgate(a, ym) {
     <p class="note">Se tirou tudo, coloque 0.</p>
     <div class="grid2">
       ${campoData('data', 'Data do resgate', ym === hoje.slice(0, 7) ? hoje : ultimoDia(ym))}
-      <label class="f"><span>O dinheiro foi para</span><select name="destino"><option value="c6">Carteira C6</option><option value="poup">Poupança</option><option value="dumbo">Conta Dumbo</option><option value="fora">Outra conta (fora do app)</option></select></label>
+      <label class="f"><span>O dinheiro foi para</span><select name="destino"><option value="c6">Carteira C6</option><option value="poup">Poupança</option><option value="dumbo">Conta Dumbo</option><option value="xp">Conta XP</option><option value="fora">Outra conta (fora do app)</option></select></label>
     </div>
     <div class="actions"><button type="submit" class="btn-save">Confirmar resgate</button></div>`, {
     onSubmit() {
@@ -2643,7 +2645,7 @@ function abrirResgate(a, ym) {
   });
 }
 
-const NOMES_CONTA = { c6: 'Carteira C6', poup: 'Poupança', dumbo: 'Conta Dumbo', fora: 'outra conta' };
+const NOMES_CONTA = { c6: 'Carteira C6', poup: 'Poupança', dumbo: 'Conta Dumbo', xp: 'Conta XP', fora: 'outra conta' };
 function abrirMoeda(k) {
   const mo = MOEDAS[k], m = moedaSaldo(k), hoje = hojeISO();
   const hist = m.movs.slice().reverse().slice(0, 8).map(x => `<div class="r"><span>${dataCurta(x.data).slice(0, 5)} · ${x.tipo === 'compra' ? `comprei (${NOMES_CONTA[x.conta]})` : x.tipo === 'inicial' ? 'já tinha' : 'usei / vendi'}</span><span class="num">${x.tipo === 'uso' ? '−' : '+'} ${fmtMoeda(k, x.qtd)}${x.tipo === 'compra' ? ` · ${money(x.reais)}` : ''}</span></div>`).join('');
@@ -2752,10 +2754,11 @@ const mil = v => v >= 1000 ? `${String(Math.round(v / 100) / 10).replace('.', ',
 
 // Quanto você tem: carteira C6 + poupança + aplicações (líquidas). Toca Lab e Dumbo ficam fora do total.
 function totalPatrimonio() {
-  const c6 = c6Caixa(), po = poupCaixa(), ap = aplicMes(hojeISO().slice(0, 7));
+  const c6 = c6Caixa(), po = poupCaixa(), xp = xpCaixa(), ap = aplicMes(hojeISO().slice(0, 7));
   const partes = [
     { k: 'c6', nome: 'Carteira C6', valor: c6 ? c6.saldo : null, ir: 'c6-resumo', nota: c6 && c6.aPagar ? `faturas fechadas a pagar: ${money(c6.aPagar)}` : '' },
     { k: 'poup', nome: 'Itaú Poupança', valor: po ? po.saldo : null, ir: 'poup-resumo', nota: '' },
+    { k: 'xp', nome: 'Conta XP', valor: xp ? xp.saldo : null, ir: 'xp-resumo', nota: '' },
     { k: 'aplic', nome: 'Aplicações (líquido)', valor: ap.itens.length ? ap.liquido : null, ir: 'aplic-resumo', nota: ap.itens.length && ap.impostos ? `bruto ${money(ap.total)}, impostos ${money(ap.impostos)}` : '' },
   ];
   const total = sum(partes.map(p => p.valor || 0));
@@ -2764,7 +2767,8 @@ function totalPatrimonio() {
 function totalFoto() {
   const p = totalPatrimonio(); if (!p.algum) return;
   const ym = hojeISO().slice(0, 7), f = state.total.fotos;
-  const nova = { data: hojeISO(), c6: p.partes[0].valor, poup: p.partes[1].valor, aplic: p.partes[2].valor, total: p.total };
+  const parte = k => p.partes.find(x => x.k === k)?.valor ?? null;
+  const nova = { data: hojeISO(), c6: parte('c6'), poup: parte('poup'), xp: parte('xp'), aplic: parte('aplic'), total: p.total };
   if (JSON.stringify(f[ym]) !== JSON.stringify(nova)) { f[ym] = nova; save(); }
 }
 
@@ -3032,7 +3036,7 @@ function syncGrava(x) { try { localStorage.setItem(SYNC_KEY, JSON.stringify({ ..
 function completaTudo(s) {
   s.conta = { ...contaVazia(), ...(s.conta || {}) };
   s.conta.cfg = { ...CFG_PADRAO, ...s.conta.cfg };
-  return completaTotal(completaAplic(completaDumbo(completaCredito(completaPoup(completaC6(s))))));
+  return completaXp(completaTotal(completaAplic(completaDumbo(completaCredito(completaPoup(completaC6(s)))))));
 }
 
 function syncTexto() {
@@ -3181,11 +3185,134 @@ async function sairConta() {
   await nuvem.auth.signOut(); sessao = null; syncEstado = 'local'; render();
 }
 
+// ================= XP Investimentos (conta normal da XP + visão das aplicações que estão lá) =================
+function xpVazio() { return { entradas: [], gastos: [], carteira: null }; }
+function completaXp(s) { s.xp = { ...xpVazio(), ...(s.xp || {}) }; return s; }
+const ehDaXP = a => /\bxp\b/i.test(a.banco || '');
+
+function xpMes(ym) {
+  const d = state.xp, pega = lista => lista.filter(x => x.data.startsWith(ym)).sort(porData);
+  const entradas = pega(d.entradas), gastos = pega(d.gastos);
+  // dinheiro que veio das aplicações para a conta XP neste mês (resgates com destino "Conta XP")
+  const resgates = resgatesPara('xp').filter(r => r.data.startsWith(ym)).sort(porData);
+  const aplicados = aplicacoesDe('xp').filter(r => r.data.startsWith(ym)).sort(porData);
+  const totEntradas = sum(entradas.map(x => x.valor)), totResg = sum(resgates.map(x => x.valor));
+  const totGastos = sum(gastos.map(x => x.valor)), totAplic = sum(aplicados.map(x => x.valor));
+  const ent = round2(totEntradas + totResg), sai = round2(totGastos + totAplic);
+  return { ym, entradas, gastos, resgates, aplicados, totEntradas, totResg, totGastos, totAplic, entradasTot: ent, saidas: sai, total: round2(ent - sai) };
+}
+
+// Saldo da conta XP: o informado numa data + o que aconteceu depois
+function xpCaixa() {
+  const d = state.xp, k = d.carteira;
+  if (!k) return null;
+  const hoje = hojeISO(), movs = [];
+  const add = (data, desc, valor, criado) => { if (data && depoisDaAncora(k, data, criado) && data <= hoje && valor) movs.push({ data, desc, valor }); };
+  d.entradas.forEach(x => add(x.data, x.desc || 'Entrada', x.valor, x.criado));
+  d.gastos.forEach(x => add(x.data, x.desc || 'Gasto', -x.valor, x.criado));
+  resgatesPara('xp').forEach(r => add(r.data, `Resgate · ${r.nome}`, r.valor, r.criado));
+  aplicacoesDe('xp').forEach(r => add(r.data, `Aplicado em ${r.nome}`, -r.valor, r.criado));
+  comprasMoedaDe('xp').forEach(m => add(m.data, `Compra de ${m.nome.toLowerCase()}`, -m.reais, m.criado));
+  movs.sort((a, b) => b.data.localeCompare(a.data));
+  return { saldo: round2(k.saldo + sum(movs.map(m => m.valor))), movs, ancora: k };
+}
+
+function renderXp() {
+  if (view.mes === 'ano') return renderXpAno();
+  const ym = ymDe(view.ano, view.mes), m = xpMes(ym), cx = xpCaixa();
+  const neg = v => v < 0 ? 'style="color:var(--negative)"' : '';
+  const qtd = (n, um, varios) => n ? `${n} ${n === 1 ? um : varios}` : '';
+  const apl = aplicMes(ym).itens.filter(x => ehDaXP(x.a));
+  const saldo = !cx ? `
+    <section class="box"><header><h2>Saldo da conta<small>conta normal da XP</small></h2></header>
+      <div class="setup"><p>Informe quanto tem na conta da XP hoje (o saldo, fora das aplicações). Daqui pra frente o app atualiza sozinho.</p>
+      <div class="actions"><button type="button" class="btn-save" data-xp="saldo">Informar o saldo de hoje</button></div></div>
+    </section>` : `
+    <section class="box"><header><h2>Saldo da conta<small>informado em ${dataCurta(cx.ancora.data)} + o que aconteceu depois</small></h2><button class="add ghost" data-xp="saldo">Atualizar saldo</button></header>
+      <div class="kpi"><div class="big ${cx.saldo < 0 ? 'neg' : ''}" style="font-size:30px">${money(cx.saldo)}</div>
+        <p>${cx.movs.length ? `${cx.movs.length} ${cx.movs.length === 1 ? 'movimento' : 'movimentos'} desde o saldo informado · <a href="#" data-xp="movs">ver</a>` : 'Nenhum movimento depois do saldo informado.'}</p></div>
+    </section>`;
+  return `
+    ${saldo}
+    <div class="cards">
+      <div class="card ent"><div class="lbl">Entradas</div><div class="val num">${money(m.entradasTot)}</div></div>
+      <div class="card sai"><div class="lbl">Saídas</div><div class="val num">${money(m.saidas)}</div></div>
+      <div class="card hl tot"><div class="lbl">Total do mês</div><div class="val num" ${neg(m.total)}>${money(m.total)}</div></div>
+    </div>
+
+    <section class="box"><header><h2>Entradas</h2></header><div class="rows">
+      ${linhaC6('Vindo das aplicações', m.resgates.length ? m.resgates.map(r => `${dataCurta(r.data).slice(0, 5)} · ${esc(r.nome)}`).join(' · ') : 'resgates com destino "Conta XP"', money(m.totResg), 'data-xp="ir-aplic"')}
+      ${linhaC6('Outras entradas', qtd(m.entradas.length, 'entrada', 'entradas') || 'Pix e transferências recebidas', money(m.totEntradas), 'data-xp="entradas"')}
+    </div></section>
+
+    <section class="box"><header><h2>Saídas</h2></header><div class="rows">
+      ${linhaC6('Contas pagas', qtd(m.gastos.length, 'conta', 'contas') || 'contas e gastos pagos por esta conta', money(m.totGastos), 'data-xp="gastos"')}
+      ${m.aplicados.length ? linhaC6('Aplicado nas aplicações', m.aplicados.map(r => esc(r.nome)).join(' · '), money(m.totAplic), 'data-xp="ir-aplic"') : ''}
+    </div></section>
+
+    <section class="box"><header><h2>Aplicações na XP<small>só para acompanhar · atualize pela aba Aplicações</small></h2></header>
+      ${apl.length ? `<div class="rows">${apl.map(x => linhaC6(esc(x.a.nome), `líquido ${money(x.liquido)}${x.var ? ` · ${x.var > 0 ? '+' : '−'} ${money(Math.abs(x.var))} no mês` : ''}`, money(x.valor), `data-aplic="item" data-rid="${x.a.id}"`)).join('')}
+        ${linhaC6('Total nas aplicações', `líquido ${money(sum(apl.map(x => x.liquido)))}`, money(sum(apl.map(x => x.valor))), '', 'tot')}</div>`
+        : '<div class="empty">Nenhuma aplicação com "XP" em "Onde está".</div>'}
+    </section>
+    <p class="hint">Aparecem aqui as aplicações em que "Onde está" tem "XP". Para trazer dinheiro de uma aplicação para esta conta, use Resgatar com destino "Conta XP".</p>`;
+}
+
+function renderXpAno() {
+  const ms = MESES.map((_, i) => xpMes(ymDe(view.ano, i)));
+  const linhas = [['Entradas', x => x.entradasTot, 'pos'], ['Saídas', x => x.saidas, 'tax'], ['Total', x => x.total]];
+  const tE = sum(ms.map(x => x.entradasTot)), tS = sum(ms.map(x => x.saidas)), tT = round2(tE - tS);
+  return `
+    <div class="cards">
+      <div class="card ent"><div class="lbl">Entradas ${view.ano}</div><div class="val num">${money(tE)}</div></div>
+      <div class="card sai"><div class="lbl">Saídas ${view.ano}</div><div class="val num">${money(tS)}</div></div>
+      <div class="card hl tot"><div class="lbl">Total ${view.ano}</div><div class="val num" ${tT < 0 ? 'style="color:var(--negative)"' : ''}>${money(tT)}</div></div>
+    </div>
+    <section class="tbl scroll-x"><table class="year-grid">
+      <thead><tr><th></th>${MESES.map((m, i) => `<th data-m="${i}">${m}</th>`).join('')}</tr></thead>
+      <tbody>${linhas.map(([nome, f, cls]) => `<tr><td>${nome}</td>${ms.map(m => `<td class="num ${cls || ''}">${f(m) ? num(f(m)) : '–'}</td>`).join('')}</tr>`).join('')}</tbody>
+    </table></section>`;
+}
+
+function abrirSaldoXp() {
+  const cx = xpCaixa();
+  abrirFolha(`
+    ${cabecalho('Saldo da conta', 'XP Investimentos')}
+    <p class="note">${cx ? `O app calcula <b>${money(cx.saldo)}</b>. Se o app da XP mostra outro valor, digite o do banco: a partir de agora o app conta daí.`
+      : 'Digite o saldo da conta (o dinheiro parado, fora das aplicações). Tudo com data igual ou anterior já é considerado dentro desse saldo.'}</p>
+    ${campoValor('saldo', 'Saldo no app da XP', '')}
+    ${campoData('data', 'Saldo de qual dia?', hojeISO())}
+    <div class="actions"><button type="submit" class="btn-save">Salvar saldo</button></div>`, {
+    onSubmit() {
+      const f = $('form'); if (!f.saldo.value.trim()) return f.saldo.focus();
+      state.xp.carteira = { saldo: parseBRL(f.saldo.value), data: f.data.value || hojeISO(), em: agoraISO() };
+      return true;
+    },
+  });
+}
+function abrirMovsXp() {
+  const cx = xpCaixa();
+  abrirFolha(`
+    ${cabecalho('O que mexeu no saldo', `desde o saldo de ${money(cx.ancora.saldo)} em ${dataCurta(cx.ancora.data)}`)}
+    <div class="rows" style="padding:0">${cx.movs.map(m => `<div class="row"><div class="t">${esc(m.desc)}<small>${dataCurta(m.data).slice(0, 5)}</small></div><div class="v num ${m.valor > 0 ? 'pos' : ''}">${m.valor > 0 ? '+' : '−'} ${money(Math.abs(m.valor))}</div></div>`).join('') || '<div class="empty">Nada ainda.</div>'}</div>`, {});
+}
+function xpAcao(a, id) {
+  const ym = mesPadraoC6();
+  switch (a) {
+    case 'saldo': return abrirSaldoXp();
+    case 'movs': return abrirMovsXp();
+    case 'ir-aplic': return irPara('aplic-resumo');
+    case 'entradas': return abrirTabelaPoup('entradas', ym, state.xp, { titulo: 'Entradas na conta XP', sub: 'Pix e transferências que caíram nesta conta', col: 'De quem' });
+    case 'gastos': return abrirTabelaPoup('gastos', ym, state.xp, { titulo: 'Contas pagas pela XP', sub: 'O que saiu desta conta', col: 'O quê' });
+  }
+}
+
 function abrirMais() {
   abrirFolha(`
     ${cabecalho('Mais', 'outras telas do app')}
     <div class="actions" style="flex-direction:column">
       <button type="button" class="btn-sec" data-ir="aplic-resumo">📈 Aplicações</button>
+      <button type="button" class="btn-sec" data-ir="xp-resumo">🏦 XP Investimentos</button>
       <button type="button" class="btn-sec" data-ir="total-resumo">📊 Total geral e gráficos</button>
       <button type="button" class="btn-sec" data-ir="config-geral">⚙️ Configurações</button>
     </div>`, { onClick(e) { const b = e.target.closest('[data-ir]'); if (b) { fecharFolha(); irPara(b.dataset.ir); return false; } } });
@@ -3198,7 +3325,7 @@ function render() {
   $('seg').innerHTML = ABAS[aba].telas.map(([t, l]) => `<button data-tela="${t}" class="${view.tela === t ? 'on' : ''}">${l}</button>`).join('');
   $('nav').querySelectorAll('[data-aba]').forEach(b => b.classList.toggle('on', b.dataset.aba === aba));
   const configurada = !!state.conta.inicio;
-  const comMeses = aba === 'c6' || aba === 'poup' || aba === 'cred' || aba === 'dumbo' || aba === 'aplic' || aba === 'total' || view.tela === 'projetos' || (aba === 'toca' && configurada);
+  const comMeses = aba === 'c6' || aba === 'poup' || aba === 'cred' || aba === 'dumbo' || aba === 'aplic' || aba === 'xp' || aba === 'total' || view.tela === 'projetos' || (aba === 'toca' && configurada);
   const semMeses = view.tela === 'poup-musica' || aba === 'cred'; // essas telas mostram o ano inteiro
   $('months').style.display = comMeses && !semMeses ? '' : 'none';
   $('yearBox').style.visibility = comMeses ? '' : 'hidden';
@@ -3215,6 +3342,7 @@ function render() {
   else if (aba === 'cred') $('main').innerHTML = renderCred();
   else if (aba === 'dumbo') $('main').innerHTML = renderDumbo();
   else if (aba === 'aplic') $('main').innerHTML = renderAplic();
+  else if (aba === 'xp') $('main').innerHTML = renderXp();
   else if (aba === 'total') $('main').innerHTML = renderTotal();
   else if (aba === 'config') $('main').innerHTML = renderConfig();
   else if (view.tela === 'projetos') $('main').innerHTML = view.mes === 'ano' ? renderAno() : renderMes();
@@ -3247,7 +3375,7 @@ function restaurarBackup() {
       if (!await perguntar('Substituir os dados atuais pelos do backup?', 'Substituir')) return;
       s.conta = { ...contaVazia(), ...(s.conta || {}) };
       s.conta.cfg = { ...CFG_PADRAO, ...s.conta.cfg };
-      state = completaTotal(completaAplic(completaDumbo(completaCredito(completaPoup(completaC6(s)))))); save(); render();
+      state = completaXp(completaTotal(completaAplic(completaDumbo(completaCredito(completaPoup(completaC6(s))))))); save(); render();
     } catch (e) { perguntar('Esse arquivo não parece ser um backup do app.', 'Ok', true); }
   };
   input.click();
@@ -4164,6 +4292,8 @@ $('main').addEventListener('click', e => {
   if (cf) { e.preventDefault(); return configAcao(cf.dataset.cfg, cf.dataset.rid); }
   const to = t.closest('[data-total]');
   if (to) { e.preventDefault(); return totalAcao(to.dataset.total, to.dataset.rid); }
+  const xa = t.closest('[data-xp]');
+  if (xa) { e.preventDefault(); return xpAcao(xa.dataset.xp, xa.dataset.rid); }
   const ap = t.closest('[data-aplic]');
   if (ap) { e.preventDefault(); return aplicAcao(ap.dataset.aplic, ap.dataset.rid); }
   const da = t.closest('[data-dumbo]');
@@ -4223,7 +4353,7 @@ $('main').addEventListener('click', e => {
   if (t.closest('[data-limpar]')) {
     e.preventDefault();
     perguntar('Apagar todos os dados de exemplo? Isso apaga os projetos e a conta.', 'Apagar').then(ok => {
-      if (ok) { state = { exemplo: false, projetos: [], conta: contaVazia(), c6: state.c6, poup: state.poup, credito: state.credito, dumbo: state.dumbo, aplic: state.aplic, total: state.total }; save(); render(); }
+      if (ok) { state = { exemplo: false, projetos: [], conta: contaVazia(), c6: state.c6, poup: state.poup, credito: state.credito, dumbo: state.dumbo, aplic: state.aplic, total: state.total, xp: state.xp }; save(); render(); }
     });
   }
 });
