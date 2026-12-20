@@ -786,7 +786,7 @@ function c6Base(ym) {
   // Saídas: contam no mês da compra. O que está marcado "da Toca Lab" fica fora do limite e das categorias
   const compras = c.compras.filter(x => mesDaCompra(x) === ym).sort(porData);
   const gastos = c.gastos.filter(g => g.data.startsWith(ym)).sort(porData);
-  const comprasP = compras.filter(x => !x.toca), gastosP = gastos.filter(x => !x.toca);
+  const comprasP = compras.filter(x => !x.toca), gastosP = gastos.filter(x => !x.toca && !x.semGasto); // semGasto: só sai da carteira
   // Fixos: a lista mostra todos os que valem naquele mês. Contam no total quando você informou o valor do mês,
   // ou automaticamente do início do controle até o mês atual (ou no período "de/até" do próprio fixo)
   const futuro = ym > hojeISO().slice(0, 7);
@@ -795,7 +795,7 @@ function c6Base(ym) {
   fixosLista.forEach(x => { x.conta = x.informado || (!futuro && (ym >= c.inicio || !!x.f.de)); });
   const fixos = fixosLista.filter(x => x.conta);
   const totCompras = sum(comprasP.map(x => x.valor)), totGastos = sum(gastosP.map(g => g.valor)), totFixos = sum(fixos.map(x => x.valor));
-  const totToca = sum([...compras, ...gastos].filter(x => x.toca).map(x => x.valor));
+  const totToca = sum([...compras, ...gastos].filter(x => x.toca && !x.semGasto).map(x => x.valor));
   const cm = creditoMes(ym), itau = cm.paraC6, itauToca = cm.toca; // só o que você marcou como pago pelo C6
   const itauItens = cm.doC6.filter(x => !x.c.toca).map(x => ({ cat: x.c.cat, valor: x.valor }));
   // O que você pagou do bolso para a Toca Lab (a empresa te devolve no pró-labore):
@@ -917,7 +917,7 @@ function boxLimite(m) {
     </section>`;
 }
 
-const pillToca = x => x.toca ? ' · <b style="color:var(--empresa)">Toca Lab</b>' : '';
+const pillToca = x => x.semGasto ? ' · <b class="mut">fora dos gastos</b>' : x.toca ? ' · <b style="color:var(--empresa)">Toca Lab</b>' : '';
 
 function renderC6Resumo(ym, m) {
   const neg = v => v < 0 ? 'style="color:var(--negative)"' : '';
@@ -1020,7 +1020,7 @@ function renderC6Gastos(ym, m) {
     </section>
     <section class="box"><header><h2>Outros gastos<small>Pix e débito avulsos</small></h2><button class="add" data-c6="gasto-novo">+ Gasto</button></header>
       ${m.gastos.length ? `<div class="rows">${m.gastos.map(g => linhaC6(esc(g.desc || 'Sem descrição'), `${dataCurta(g.data).slice(0, 5)} · ${esc(g.cat || 'Sem categoria')} · ${g.forma}${pillToca(g)}`, money(g.valor), `data-c6="gasto" data-rid="${g.id}"`)).join('')}
-        ${linhaC6('Total avulsos (sem os da Toca Lab)', '', money(m.totGastos), '', 'tot')}</div>` : `<div class="empty">Nenhum gasto avulso em ${nomeMes(ym)}.</div>`}
+        ${linhaC6('Total avulsos', 'sem os da Toca Lab e os fora dos gastos', money(m.totGastos), '', 'tot')}</div>` : `<div class="empty">Nenhum gasto avulso em ${nomeMes(ym)}.</div>`}
     </section>`;
 }
 
@@ -1135,10 +1135,11 @@ function abrirGasto(e) {
     ${escolha('forma', [['PIX', 'Pix'], ['Débito', 'Débito']], x.forma)}
     ${campoCat(x.cat)}
     ${campoToca(x)}
+    <label class="toggle"><span>Não contar nos gastos do mês<small style="display:block;color:var(--muted)">Só sai do saldo da carteira. Não entra nos gastos, no limite nem na pizza</small></span><input type="checkbox" name="semGasto" ${x.semGasto ? 'checked' : ''}></label>
     ${botoesSheet(e)}`, {
     onInput: mostrarNovaCat,
     onSubmit() {
-      const f = $('form'), cat = lerCat(f), n = { id: x.id, desc: f.desc.value.trim(), valor: parseBRL(f.valor.value), data: f.data.value || hojeISO(), cat, forma: f.forma.value, toca: f.toca.checked, criado: x.criado || agoraISO() };
+      const f = $('form'), cat = lerCat(f), n = { id: x.id, desc: f.desc.value.trim(), valor: parseBRL(f.valor.value), data: f.data.value || hojeISO(), cat, forma: f.forma.value, toca: f.toca.checked, semGasto: f.semGasto.checked, criado: x.criado || agoraISO() };
       if (!cat) return f.novaCat.focus();
       if (!n.valor) return f.valor.focus();
       const l = state.c6.gastos, i = l.findIndex(y => y.id === n.id);
